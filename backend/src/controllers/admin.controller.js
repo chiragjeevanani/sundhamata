@@ -87,6 +87,11 @@ export const cancelPurchase = async (req, res) => {
   sendSuccess(res, { data, message });
 };
 
+export const deletePurchase = async (req, res) => {
+  const data = await purchaseService.deletePurchase(req.valid.params.id, req.admin);
+  sendSuccess(res, { data, message: `Bill ${data.invoiceNumber} deleted` });
+};
+
 export const uploadPurchaseBill = async (req, res) => {
   const { id } = req.valid.params;
   await billService.attachBill(id, req.body, req.valid.query.filename, req.admin);

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, PlusCircle, X } from 'lucide-react';
+import { Search, PlusCircle, Trash2, X } from 'lucide-react';
 import { adminPurchaseService } from '../../../services/adminPurchaseService';
+import { DeleteSaleModal } from '../components/DeleteSaleModal';
 import { StatusBadge } from '../components/StatusBadge';
 import { TableSkeleton } from '../components/SkeletonLoaders';
 import { formatINR } from '../../../utils/formatters';
@@ -13,6 +14,7 @@ export const PurchasesListPage = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [toDelete, setToDelete] = useState(null);
 
   const fetchPurchases = async () => {
     setLoading(true);
@@ -161,6 +163,17 @@ export const PurchasesListPage = () => {
                       >
                         View
                       </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setToDelete(p);
+                        }}
+                        aria-label={`Delete bill ${p.invoiceNumber}`}
+                        title="Delete bill"
+                        className="ml-1 p-1.5 rounded-md align-middle text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -169,6 +182,15 @@ export const PurchasesListPage = () => {
           </div>
         )}
       </div>
+
+      <DeleteSaleModal
+        purchase={toDelete}
+        onClose={() => setToDelete(null)}
+        onDeleted={() => {
+          setToDelete(null);
+          fetchPurchases();
+        }}
+      />
     </div>
   );
 };

@@ -27,6 +27,7 @@ import { adminPurchaseService } from '../../../services/adminPurchaseService';
 import { StatusBadge } from '../components/StatusBadge';
 import { describeEmi, emiSchedule, FINANCE_COMPANIES } from '../../../utils/finance';
 import { ConfirmationModal } from '../components/ConfirmationModal';
+import { DeleteSaleModal } from '../components/DeleteSaleModal';
 import { DetailsSkeleton } from '../components/SkeletonLoaders';
 import { formatINR, formatLongDate } from '../../../utils/formatters';
 import {
@@ -80,6 +81,7 @@ export const PurchaseDetailPage = () => {
   // Cancel Modal State
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const fetchPurchase = async () => {
     setLoading(true);
@@ -306,7 +308,7 @@ export const PurchaseDetailPage = () => {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {!isCancelled && !isEditing && (
             <>
               <button
@@ -325,6 +327,16 @@ export const PurchaseDetailPage = () => {
                 <span>Cancel</span>
               </button>
             </>
+          )}
+
+          {!isEditing && (
+            <button
+              onClick={() => setDeleteOpen(true)}
+              className="py-2 px-3.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+              <span>Delete Bill</span>
+            </button>
           )}
 
           <button
@@ -982,6 +994,12 @@ export const PurchaseDetailPage = () => {
         confirmText="Remove Bill"
         type="danger"
         isLoading={billBusy === 'remove'}
+      />
+
+      <DeleteSaleModal
+        purchase={deleteOpen ? purchase : null}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={() => navigate('/admin/purchases', { replace: true })}
       />
 
       {/* Cancel Purchase Confirmation Modal */}

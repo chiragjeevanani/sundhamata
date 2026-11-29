@@ -19,6 +19,7 @@ export const PERMISSIONS = Object.freeze({
   PURCHASES_READ: 'purchases:read',
   PURCHASES_WRITE: 'purchases:write',
   PURCHASES_CANCEL: 'purchases:cancel',
+  PURCHASES_DELETE: 'purchases:delete',
   LOYALTY_READ: 'loyalty:read',
   LOYALTY_ADJUST: 'loyalty:adjust',
   SETTINGS_READ: 'settings:read',

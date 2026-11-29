@@ -155,6 +155,14 @@ export const adminPurchaseService = {
     return toUiPurchase(data.purchase);
   },
 
+  /**
+   * Permanently deletes the whole bill this purchase is on (every product).
+   * @returns {Promise<{ invoiceNumber, itemsDeleted, loyalty, couponRestored }>}
+   */
+  deletePurchase(id) {
+    return adminApi.delete(`/admin/purchases/${encodeURIComponent(id)}`);
+  },
+
   /** Cancels (never deletes) the purchase; the server reverses its loyalty points. */
   async cancelPurchase(id, reason) {
     const data = await adminApi.post(`/admin/purchases/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {});

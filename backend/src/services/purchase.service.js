@@ -9,6 +9,7 @@ import { calculatePurchasePoints } from '../utils/loyalty.js';
 import { buildPagination, containsRegex, paginated, parseSort } from '../utils/query.js';
 import { serializePurchase } from '../utils/serializers.js';
 import { runAtomic } from '../utils/transaction.js';
+import { deleteBillFiles } from './bill.service.js';
 import { buildCustomerSearchFilter, createCustomer } from './customer.service.js';
 import {
   markCouponRedeemed,
@@ -18,6 +19,7 @@ import {
 } from './coupon.service.js';
 import { applyPointsChange } from './loyalty.service.js';
 import { learnFromPurchaseLines } from './product.service.js';
+import { deleteProductImageFiles } from './productImage.service.js';
 import { notifyCustomer } from './push.service.js';
 import { verifyAfterPurchase } from './customerVerification.js';
 import { getSettings } from './settings.service.js';
@@ -543,6 +545,57 @@ export const updatePurchase = async (id, { warranty, product, category, ...billP
 };
 
 /**
+ * Undoes the loyalty points of a cancelled or deleted sale. If the customer already spent some
+ * of the points they earned, only the available balance is taken back (it never goes negative).
+ * @returns {Promise<{ reversed: number, shortfall: number }>}
+ */
+const reversePoints = async ({ customerId, purchaseId, earned, redeemed, title, description, reason, admin }, ctx) => {
+  // Give back points the customer spent on this bill first, so the reversal
+  // of earned points below can draw on them.
+  if (redeemed > 0) {
+    await applyPointsChange(
+      {
+        customerId,
+        delta: redeemed,
+        type: LOYALTY_TYPES.ADJUSTMENT,
+        source: LOYALTY_SOURCES.REDEMPTION_REFUND,
+        title: 'Redeemed Points Returned',
+        description,
+        reason,
+        purchaseId,
+        createdBy: admin._id,
+      },
+      ctx
+    );
+  }
+  if (!(earned > 0)) return { reversed: 0, shortfall: 0 };
+
+  const customer = await Customer.findById(customerId, { loyaltyPoints: 1 }).session(ctx.session).lean();
+  const reversed = Math.min(earned, customer?.loyaltyPoints ?? 0);
+  const shortfall = earned - reversed;
+  if (reversed > 0) {
+    await applyPointsChange(
+      {
+        customerId,
+        delta: -reversed,
+        type: LOYALTY_TYPES.ADJUSTMENT,
+        source: LOYALTY_SOURCES.PURCHASE_CANCELLATION,
+        title,
+        description:
+          shortfall > 0
+            ? `${description} — ${shortfall} points were already used and could not be reversed`
+            : description,
+        reason,
+        purchaseId,
+        createdBy: admin._id,
+      },
+      ctx
+    );
+  }
+  return { reversed, shortfall };
+};
+
+/**
  * Cancels a purchase (the record is kept) and reverses the loyalty points it
  * earned, in one atomic unit. If the customer already spent some of those
  * points, only the available balance is reversed (the balance never goes
@@ -590,54 +643,19 @@ export const cancelPurchase = async (id, reason, admin) => {
 
     const earned = purchase.loyalty?.pointsEarned ?? 0;
     const redeemed = purchase.loyalty?.pointsRedeemed ?? 0;
-    let reversed = 0;
-    let shortfall = 0;
-
-    // Give back points the customer spent on this bill first, so the reversal
-    // of earned points below can draw on them.
-    if (redeemed > 0) {
-      await applyPointsChange(
-        {
-          customerId: purchase.customerId,
-          delta: redeemed,
-          type: LOYALTY_TYPES.ADJUSTMENT,
-          source: LOYALTY_SOURCES.REDEMPTION_REFUND,
-          title: 'Redeemed Points Returned',
-          description: purchase.product.name,
-          reason,
-          purchaseId: purchase._id,
-          createdBy: admin._id,
-        },
-        ctx
-      );
-    }
-
-    if (earned > 0) {
-      const customer = await Customer.findById(purchase.customerId, { loyaltyPoints: 1 }).session(session).lean();
-      reversed = Math.min(earned, customer?.loyaltyPoints ?? 0);
-      shortfall = earned - reversed;
-
-      if (reversed > 0) {
-        await applyPointsChange(
-          {
-            customerId: purchase.customerId,
-            delta: -reversed,
-            type: LOYALTY_TYPES.ADJUSTMENT,
-            source: LOYALTY_SOURCES.PURCHASE_CANCELLATION,
-            title: 'Purchase Cancelled',
-            description:
-              shortfall > 0
-                ? `${purchase.product.name} — ${shortfall} points were already used and could not be reversed`
-                : purchase.product.name,
-            reason,
-            purchaseId: purchase._id,
-            createdBy: admin._id,
-          },
-          ctx
-        );
-      }
-
-    }
+    const { reversed, shortfall } = await reversePoints(
+      {
+        customerId: purchase.customerId,
+        purchaseId: purchase._id,
+        earned,
+        redeemed,
+        title: 'Purchase Cancelled',
+        description: purchase.product.name,
+        reason,
+        admin,
+      },
+      ctx
+    );
 
     // The coupon used on this bill can be used again once the whole bill is cancelled
     const openLines = purchase.order?.id
@@ -667,6 +685,88 @@ export const cancelPurchase = async (id, reason, admin) => {
   return {
     purchase: serializePurchase(await findPurchaseForAdmin(id)),
     loyalty: { pointsReversed: result.reversed, reversalShortfall: result.shortfall, pointsRefunded: result.refunded },
+  };
+};
+
+/**
+ * Permanently deletes the whole bill this purchase is on (every product), with its bill file
+ * and photos. Products that are still active are undone like a cancellation: points are
+ * reversed / returned and the coupon is given back. Products cancelled earlier were already
+ * undone, so they are only removed (their coupon may be in use on a newer bill by now).
+ * The points history is append-only and stays. The invoice number can be used again.
+ */
+export const deletePurchase = async (id, admin) => {
+  const result = await runAtomic(async (ctx) => {
+    const { session, onRollback } = ctx;
+    const target = await Purchase.findById(id, { order: 1 }).session(session).lean();
+    if (!target) throw ApiError.notFound('Sale not found. It may already be deleted.');
+
+    const found = await Purchase.find(target.order?.id ? { 'order.id': target.order.id } : { _id: target._id }, { status: 1 })
+      .sort({ 'order.lineNo': 1 })
+      .session(session)
+      .lean();
+
+    const lines = [];
+    for (const { _id, status } of found) {
+      // Same status as just read: a product cancelled at this very moment is never undone twice
+      const line = await Purchase.findOneAndDelete({ _id, status }, { session }).lean();
+      if (!line) throw ApiError.conflict('This sale was just changed by someone else. Please try again.');
+      onRollback(() => Purchase.collection.insertOne(line));
+      lines.push(line);
+    }
+    if (!lines.length) throw ApiError.notFound('Sale not found. It may already be deleted.');
+
+    const active = lines.filter((line) => line.status === PURCHASE_STATUSES.PURCHASED);
+    const total = (field) => active.reduce((sum, line) => sum + (line.loyalty?.[field] ?? 0), 0);
+    const refunded = total('pointsRedeemed');
+    let points = { reversed: 0, shortfall: 0 };
+    let coupon = null;
+    if (active.length) {
+      const [first] = active;
+      points = await reversePoints(
+        {
+          customerId: first.customerId,
+          purchaseId: first._id,
+          earned: total('pointsEarned'),
+          redeemed: refunded,
+          title: 'Bill Deleted',
+          description: `Bill ${first.invoiceNumber}`,
+          reason: 'Bill deleted by the store',
+          admin,
+        },
+        ctx
+      );
+      coupon = await restoreCouponOfPurchase(first, ctx);
+    }
+    return { lines, refunded, ...points, couponRestored: Boolean(coupon) };
+  });
+
+  const { lines, reversed, shortfall, refunded, couponRestored } = result;
+  const { invoiceNumber, customerId } = lines[0];
+  logger.info(
+    {
+      purchaseIds: lines.map((line) => line._id.toString()),
+      invoiceNumber,
+      customerId: customerId.toString(),
+      amount: roundMoney(lines.reduce((sum, line) => sum + line.pricing.finalAmount, 0)),
+      adminId: admin.id,
+      reversed,
+      shortfall,
+      refunded,
+      couponRestored,
+    },
+    'Sale deleted'
+  );
+
+  // Files go only after the records are safely gone (failures are logged, never thrown)
+  await deleteBillFiles(lines.map((line) => line.bill?.fileId));
+  await deleteProductImageFiles(lines.map((line) => line.productImage?.fileId));
+
+  return {
+    invoiceNumber,
+    itemsDeleted: lines.length,
+    loyalty: { pointsReversed: reversed, reversalShortfall: shortfall, pointsRefunded: refunded },
+    couponRestored,
   };
 };
 

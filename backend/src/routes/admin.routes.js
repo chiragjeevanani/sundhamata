@@ -142,6 +142,8 @@ export const createAdminRouter = () => {
     validate({ params: idParamsSchema, body: updatePurchaseSchema }),
     admin.updatePurchase
   );
+  // Deletes the whole bill for good (cancel keeps the record)
+  router.delete('/purchases/:id', can(P.PURCHASES_DELETE), validate({ params: idParamsSchema }), admin.deletePurchase);
   router.get('/purchases/:id/bill', can(P.PURCHASES_READ), validate({ params: idParamsSchema }), admin.downloadPurchaseBill);
   // Upload = raw file body + ?filename=; POST both attaches and replaces.
   router.post(

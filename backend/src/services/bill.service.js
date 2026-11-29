@@ -35,6 +35,17 @@ const deleteIfUnused = async (fileId) => {
   await deleteFileQuietly(fileId);
 };
 
+/** Deletes the files of deleted sales (the lines of one bill share one file). Never throws. */
+export const deleteBillFiles = async (fileIds) => {
+  for (const fileId of new Map(fileIds.filter(Boolean).map((id) => [String(id), id])).values()) {
+    try {
+      await deleteIfUnused(fileId);
+    } catch (err) {
+      logger.warn({ err, fileId: String(fileId) }, 'Could not delete bill file');
+    }
+  }
+};
+
 /** Active lines of the bill this purchase is on (a purchase without `order` is a bill of its own). */
 const activeLinesFilter = (purchase) =>
   purchase.order?.id

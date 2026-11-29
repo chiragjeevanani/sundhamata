@@ -29,6 +29,11 @@ const deleteFileQuietly = async (fileId) => {
   }
 };
 
+/** Deletes the photos of deleted sales. Never throws. */
+export const deleteProductImageFiles = async (fileIds) => {
+  for (const fileId of fileIds) await deleteFileQuietly(fileId);
+};
+
 const assertEditable = (purchase) => {
   if (!purchase) throw ApiError.notFound('Purchase not found');
   if (purchase.status === PURCHASE_STATUSES.CANCELLED) {

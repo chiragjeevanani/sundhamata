@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
-  Sparkles,
+  Edit2,
   PlusCircle,
 } from 'lucide-react';
 import { customerService } from '../../../services/customerService';
@@ -12,7 +12,8 @@ import { adminCouponService } from '../../../services/adminCouponService';
 import { describeDiscount } from '../../../utils/coupons';
 import { PhotoEditor } from '../../../components/PhotoEditor';
 import { VerifiedTick } from '../../../components/CustomerAvatar';
-import { StatusBadge } from '../components/StatusBadge';
+import { CustomerProfileForm } from '../components/CustomerProfileForm';
+import { missingProfileFields } from '../../../utils/customerProfile';
 import { DetailsSkeleton } from '../components/SkeletonLoaders';
 import { GENDER_LABELS, formatCalendarDate, formatDate, formatINR } from '../../../utils/formatters';
 import { useToast } from '../context/ToastContext';
@@ -27,6 +28,8 @@ export const CustomerDetailPage = () => {
   const [purchases, setPurchases] = useState([]);
   const [coupons, setCoupons] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const [editingProfile, setEditingProfile] = useState(false);
 
   // Manual Adjust Modal
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
@@ -100,6 +103,7 @@ export const CustomerDetailPage = () => {
   // Server-computed stats exclude cancelled purchases
   const totalSpent = customer.totalSpent ?? 0;
   const currentPoints = customer.loyaltyPoints ?? 0;
+  const missingFields = missingProfileFields(customer);
 
   const customerSpendTimeline = purchases
     .filter((p) => p.status !== 'Cancelled')
@@ -204,11 +208,35 @@ export const CustomerDetailPage = () => {
         </div>
       </div>
 
-      {/* Customer Profile Details (filled by the customer from the app) */}
+      {/* Customer Profile Details (filled by the customer in the app, or by the store here) */}
       <div className="bg-white rounded-xl border border-stone-200/80 shadow-2xs overflow-hidden">
-        <div className="px-5 py-4 border-b border-stone-100">
-          <h3 className="text-sm font-semibold text-stone-900">Profile Details</h3>
+        <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-stone-900">Profile Details</h3>
+            {missingFields.length > 0 && (
+              <p className="text-xs text-amber-700 mt-0.5">Not filled yet: {missingFields.join(', ')}</p>
+            )}
+          </div>
+          {!editingProfile && (
+            <button
+              onClick={() => setEditingProfile(true)}
+              className="shrink-0 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+            >
+              <Edit2 className="w-3.5 h-3.5 text-brand-700" />
+              <span>{missingFields.length > 0 ? 'Fill Profile' : 'Edit Profile'}</span>
+            </button>
+          )}
         </div>
+        {editingProfile ? (
+          <CustomerProfileForm
+            customer={customer}
+            onCancel={() => setEditingProfile(false)}
+            onSaved={(updated) => {
+              setCustomer(updated);
+              setEditingProfile(false);
+            }}
+          />
+        ) : (
         <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 p-5 text-xs">
           {[
             ['Email', customer.email],
@@ -227,6 +255,7 @@ export const CustomerDetailPage = () => {
             </div>
           ))}
         </dl>
+        )}
       </div>
 
       {/* Coupons (e.g. the new-customer offer) */}
